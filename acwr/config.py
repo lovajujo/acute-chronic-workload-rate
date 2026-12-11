@@ -1,5 +1,7 @@
 """Tunable constants. Change here, nowhere else."""
 
+from datetime import date
+
 HR_MAX = 195  # bpm, estimated
 
 # (lower %, upper %, weight) as integer percents of HR_MAX, so bpm edges are
@@ -22,6 +24,9 @@ BANDS = (
 MAX_GAP_S = 30
 
 TIMEZONE = "Europe/Budapest"
+
+# Only activities whose LOCAL (Europe/Budapest) start day is on/after this are used.
+START_DATE = date(2025, 1, 1)
 
 ACUTE_N = 7
 CHRONIC_N = 28

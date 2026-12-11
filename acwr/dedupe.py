@@ -2,7 +2,12 @@
 
 Runs BEFORE daily load. Pure logic plus a small CSV writer; no network.
 
-Rule (provisional until checked against the real archive and API, SPEC step 3):
+Source rule (checked on 77 archive files, docs/validation.md): FIT
+file_id.manufacturer is "garmin" or "polar_electro" in every FIT file, so it
+decides the source. GPX exports say creator="StravaGPX" (the exporter, not
+the recorder) and give "unknown". For API data, Strava's device_name is used.
+
+Rule:
 1. Two activities are duplicates if their time ranges overlap by more than
    DEDUPE_MIN_OVERLAP of the shorter one, or their starts are within
    DEDUPE_START_TOL_S. Title and sport type are ignored.
@@ -43,8 +48,9 @@ def detect_source(device_name: str | None = None, manufacturer: str | int | None
         if isinstance(manufacturer, int):
             src = _FIT_MANUFACTURER_IDS.get(manufacturer)
         else:
+            # FIT profile strings are e.g. "garmin", "polar_electro".
             m = manufacturer.strip().lower()
-            src = m if m in ("polar", "garmin") else None
+            src = "polar" if "polar" in m else "garmin" if "garmin" in m else None
         if src:
             return src
     name = (device_name or "").strip().lower()
