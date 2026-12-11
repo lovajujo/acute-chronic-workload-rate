@@ -54,6 +54,84 @@ def band_seconds(
     return out
 
 
+@dataclass
+class Coverage:
+    """HR accounting for one activity, inside its timer segments."""
+    band_s: list[float]          # seconds per band (covered time only)
+    timer_s: float               # running-timer time
+    covered_s: float             # timer time with a usable HR value
+    long_gaps: int = 0           # gaps inside the timer longer than carry_s
+
+    @property
+    def coverage(self) -> float:
+        return self.covered_s / self.timer_s if self.timer_s > 0 else 0.0
+
+
+def gap_segments(rec_t: Sequence[float], max_gap_s: float = config.MAX_GAP_S) -> list[tuple[float, float]]:
+    """Fallback timer for files without one: split the record times at gaps
+    longer than max_gap_s (pauses). Returns [(start, end), ...]."""
+    ts = sorted(rec_t)
+    if not ts:
+        return []
+    segs, a = [], ts[0]
+    for x, y in zip(ts, ts[1:]):
+        if y - x > max_gap_s:
+            segs.append((a, x))
+            a = y
+    segs.append((a, ts[-1]))
+    return [(a, b) for a, b in segs if b > a]
+
+
+def timer_coverage(
+    rec_t: Sequence[float],
+    rec_hr: Sequence[float | None],
+    segments: Sequence[tuple[float, float]],
+    carry_s: float,
+    hr_max: float = config.HR_MAX,
+    bands=config.BANDS,
+) -> Coverage:
+    """Band time and HR coverage, counted only inside timer segments.
+
+    rec_t / rec_hr: every record (seconds since start), HR None where the
+    record has none. Each record's HR is carried forward to the next record
+    (or to the segment end for the last one) if that gap is <= carry_s.
+    A longer gap, or a record without HR, is missing data. Time outside
+    the segments (paused timer) counts neither as timer nor as covered.
+    HR outside all bands is covered (it was measured) but adds no load.
+    """
+    if len(rec_t) != len(rec_hr):
+        raise ValueError("time and heartrate lists must have equal length")
+    segs = sorted((float(a), float(b)) for a, b in segments if b > a)
+    out = [0.0] * len(bands)
+    timer = sum(b - a for a, b in segs)
+    covered, long_gaps = 0.0, 0
+    order = sorted(range(len(rec_t)), key=lambda i: rec_t[i])
+    ts = [float(rec_t[i]) for i in order]
+    hs = [rec_hr[i] for i in order]
+    for a, b in segs:
+        for i, t in enumerate(ts):
+            nxt = ts[i + 1] if i + 1 < len(ts) else b
+            if nxt <= a or t >= b:
+                continue
+            if i + 1 == len(ts) or nxt > b:
+                nxt = min(nxt, b)
+            x0, x1 = max(t, a), min(nxt, b)
+            if x1 <= x0:
+                continue
+            gap = nxt - t
+            if gap > carry_s:
+                long_gaps += 1
+                continue
+            hr = hs[i]
+            if hr is None or hr <= 0 or (isinstance(hr, float) and math.isnan(hr)):
+                continue
+            covered += x1 - x0
+            k = band_index(hr, hr_max, bands)
+            if k is not None:
+                out[k] += x1 - x0
+    return Coverage(band_s=out, timer_s=timer, covered_s=covered, long_gaps=long_gaps)
+
+
 def band_minutes(time_s, heartrate, **kw) -> list[float]:
     return [s / 60.0 for s in band_seconds(time_s, heartrate, **kw)]
 
@@ -81,6 +159,7 @@ class DailyRow:
     ewma28: float = 0.0
     acwr: float | None = None
     warmup: bool = True
+    excluded: bool = False   # load missing: a session that day had poor HR coverage
 
 
 def ewma(loads: Iterable[float], n: int, seed: float = 0.0) -> list[float]:
@@ -129,28 +208,42 @@ def series_from_daily(
     acute_n: int = config.ACUTE_N,
     chronic_n: int = config.CHRONIC_N,
     warmup_days: int = config.WARMUP_DAYS,
+    excluded: Iterable[date] = (),
 ) -> list[DailyRow]:
-    """Gap-free daily table from band minutes per local day (missing days = rest)."""
-    if not per_day and (start is None or end is None):
+    """Gap-free daily table from band minutes per local day.
+
+    Days absent from per_day are rest days (load 0). Days in `excluded` have
+    MISSING load: they are skipped by the EWMA (no update that day; the value
+    carries over unchanged to the next day) and get no ACWR. Their band
+    minutes and EWMA fields are None.
+    """
+    excluded = set(excluded)
+    days_known = set(per_day) | excluded
+    if not days_known and (start is None or end is None):
         return []
-    first = start or min(per_day)
-    last = end or max(per_day)
+    first = start or min(days_known)
+    last = end or max(days_known)
     if last < first:
         raise ValueError("end is before start")
 
+    lam_a, lam_c = 2.0 / (acute_n + 1), 2.0 / (chronic_n + 1)
+    ea = ec = 0.0
     rows: list[DailyRow] = []
-    d = first
+    d, i = first, 0
     while d <= last:
-        mins = list(per_day.get(d, [0.0] * N_BANDS))
-        if len(mins) != N_BANDS:
-            raise ValueError(f"expected {N_BANDS} band values")
-        rows.append(DailyRow(date=d, band_minutes=mins, hr_exertion=hr_exertion(mins)))
+        if d in excluded:
+            rows.append(DailyRow(date=d, band_minutes=[None] * N_BANDS, hr_exertion=None,
+                                 ewma7=None, ewma28=None, acwr=None, excluded=True))
+        else:
+            mins = list(per_day.get(d, [0.0] * N_BANDS))
+            if len(mins) != N_BANDS:
+                raise ValueError(f"expected {N_BANDS} band values")
+            load = hr_exertion(mins)
+            ea = lam_a * load + (1 - lam_a) * ea
+            ec = lam_c * load + (1 - lam_c) * ec
+            rows.append(DailyRow(date=d, band_minutes=mins, hr_exertion=load, ewma7=ea,
+                                 ewma28=ec, acwr=ea / ec if ec > 0 else None))
+        rows[-1].warmup = i < warmup_days
         d += timedelta(days=1)
-
-    loads = [r.hr_exertion for r in rows]
-    for r, a, c in zip(rows, ewma(loads, acute_n), ewma(loads, chronic_n)):
-        r.ewma7, r.ewma28 = a, c
-        r.acwr = a / c if c > 0 else None
-    for i, r in enumerate(rows):
-        r.warmup = i < warmup_days
+        i += 1
     return rows

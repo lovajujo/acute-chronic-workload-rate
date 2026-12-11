@@ -1,4 +1,8 @@
-"""Strava -> daily_load.csv. One code path for backfill and daily runs.
+"""DEPRECATED / optional: the Strava API now needs a paid subscription, so the
+project no longer uses it (see SPEC.md). Kept with its tests; not wired into
+any workflow.
+
+Strava -> daily_load.csv. One code path for backfill and daily runs.
 
 Each run:
 1. Reads data/daily_load.csv (the state). It covers START_DATE .. done_through.

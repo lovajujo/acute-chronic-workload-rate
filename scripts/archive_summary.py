@@ -34,7 +34,7 @@ def main(argv):
         print("error", name, err)
 
     with_hr = [a for a in res.activities if a.has_hr]
-    print(f"\n== activities in scope with HR (cap {config.MAX_GAP_S}s)")
+    print("\n== activities in scope with HR (counted inside the device timer; see SPEC)")
     print("local_start       source sport      timer  counted  diff  hr%   exertion")
     for a in sorted(with_hr, key=lambda a: a.start):
         m = a.band_minutes()

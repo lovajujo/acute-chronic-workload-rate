@@ -12,8 +12,8 @@ Rule:
    DEDUPE_MIN_OVERLAP of the shorter one, or their starts are within
    DEDUPE_START_TOL_S. Title and sport type are ignored.
 2. Duplicates are linked into groups (connected components).
-3. Within a group, activities are ranked by: has usable HR, then source
-   priority (Polar > Garmin > Strava > unknown), then longer duration, then id.
+3. Within a group, activities are ranked by: usable HR (has HR and coverage
+   >= EXCLUDE_COVERAGE), then has any HR, then source priority (Polar > Garmin > Strava > unknown), then longer duration, then id.
    Greedily: the best is kept; everything that duplicates a kept activity is
    dropped; anything left that duplicates no kept activity is also kept. So a
    long Garmin recording spanning two back-to-back Polar sessions drops the
@@ -70,6 +70,12 @@ class Activity:
     duration_s: float        # elapsed time
     source: str              # polar / garmin / strava / unknown
     has_hr: bool
+    hr_coverage: float | None = None   # share of timer time with HR; None = not known
+
+    @property
+    def usable(self) -> bool:
+        """Has HR and (if known) coverage at or above EXCLUDE_COVERAGE."""
+        return self.has_hr and (self.hr_coverage is None or self.hr_coverage >= config.EXCLUDE_COVERAGE)
 
     @property
     def end(self) -> datetime:
@@ -108,7 +114,7 @@ def is_duplicate(
 def _rank(a: Activity):
     pri = config.SOURCE_PRIORITY.get(a.source, config.SOURCE_PRIORITY["unknown"])
     # Sort ascending, so negate "bigger is better" fields.
-    return (not a.has_hr, -pri, -a.duration_s, a.id)
+    return (not a.usable, not a.has_hr, -pri, -a.duration_s, a.id)
 
 
 def deduplicate(

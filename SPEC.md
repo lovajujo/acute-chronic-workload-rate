@@ -1,80 +1,91 @@
 # ACWR from HR exertion: build spec
 
-Status: decided in chat 2026-12-11 (dedupe, file formats and date scope added later the same day). Use this as the starting brief for Claude Code (web) in the portfolio repo.
+Status: revised 2026-12-11. The Strava API plan is dropped (it now needs a paid subscription). The project is two versions that share one calculation core.
 
 ## Goal
-Daily internal-load monitoring from all my activities (Garmin and Polar, via Strava), shown as an EWMA acute:chronic workload ratio on a static portfolio page. It updates automatically every day.
+Internal-load monitoring from my activities (Garmin and Polar), shown as an EWMA acute:chronic workload ratio on a static portfolio page.
+
+## Two versions, one core
+- **Version A (archive):** Strava bulk-export files (Garmin + Polar). The page shows only **April 2025** and **April 2026**, as two panels side by side with identical axes. Built once from the archive; no live updates.
+- **Version B (live):** Garmin Connect Personal API (free key), daily GitHub Action. Garmin only (no Polar). Not built yet: first a probe script reports what the API returns (see Development plan).
+- Shared core (`acwr/`): parsers, timer/coverage, dedupe, exclusion, daily series, EWMA/ACWR, CSV output.
+- Deprecated, kept but optional and not wired into any workflow: `acwr/strava.py`, `acwr/update.py`, `scripts/update_from_strava.py`, `docs/strava_setup.md` (and their tests, which stay green).
 
 ## Scope decisions
 - Internal load only: HR exertion. Applies to every activity type (football, running, cycling, gym).
-- No locomotor/speed-band load and no Player Load for now (cycling makes speed bands meaningless; no raw IMU data).
-- Data source: Strava (contains Garmin and Polar activities; I almost never record in Strava itself).
-- Date scope: only activities from 2025-01-01 onwards. Config constant `START_DATE = 2025-01-01`; both the archive importer and the API fetch skip anything earlier. The first ~28 days are the EWMA warm-up.
+- No locomotor/speed-band load and no Player Load.
+- Date scope: `START_DATE = 2025-01-01`, compared with the LOCAL (Europe/Budapest) start day. The calculation runs on the full series from START_DATE so the EWMA is warmed up; Version A only crops the display.
 
-## Input file formats (Strava archive)
-- Mostly `.gz` and `.gpx` files. `.gz` wraps another file (e.g. `.fit.gz` or `.gpx.gz`): decompress with Python gzip and look at the inner extension.
-- Support `.fit`, `.fit.gz`, `.gpx`, `.gpx.gz`.
-- GPX carries heart rate only in the Garmin TrackPointExtension (`gpxtpx:hr`); a plain GPX reader skips it. Many GPX files may have no HR: detect and treat as "no usable HR".
-- GPX has no manufacturer field; the `creator` attribute may name the device/app (reliability unknown). FIT has the manufacturer in `file_id`.
-- Sampling may be irregular: use time differences between points and cap long gaps.
-- Parse HR and time only. Never store GPS.
-- BEFORE writing the dedupe source-detection rule, print an archive summary: counts per file type, how many have HR, and the distribution of `creator` / manufacturer values. Decide the Polar vs Garmin rule from that. Fallback: match files to rows in `activities.csv` (activity ID or filename) and use Strava's own metadata for the source.
-- `activities.csv` dates may be UTC; check the boundary around midnight (e.g. 1 Jan 2025) when applying START_DATE and when assigning local days.
+## Input file formats (Version A archive)
+- `.fit`, `.fit.gz`, `.tcx`, `.tcx.gz`, `.gpx`, `.gpx.gz`. `.gz` wraps another file: decompress and use the inner extension, else sniff the content.
+- FIT (Garmin, some Polar): manufacturer in `file_id` decides the source; timer start/stop events give the running timer.
+- TCX (Polar: Team Pro "Polar Pro", Polar Beat, Polar Flow app): `Creator/Name` decides the source; laps (StartTime + TotalTimeSeconds) give the timer; HR in `HeartRateBpm/Value`.
+- GPX: HR only in the Garmin TrackPointExtension (`gpxtpx:hr`). `creator="StravaGPX"` is the exporter, so the source is "unknown". No timer.
+- `activities.csv` (optional): only used to cross-check start times (its dates are UTC).
+- Parse time, HR and timer only. Never store GPS.
 
-## Deduplication (must run BEFORE daily load)
-Context: I sometimes record the same session with Polar Team Pro (chest-strap quality HR, the better signal) and a Garmin on the wrist. Sometimes only Polar, sometimes only Garmin, sometimes a Garmin or Strava-recorded run/ride. Both copies end up in Strava, so they must not be summed.
-- Duplicate = activities whose time ranges overlap substantially (e.g. overlap > 50% of the shorter one) or whose start times are within a few minutes. Do not rely on title or sport type.
-- Keep one activity per overlap group. Source priority: Polar > Garmin > Strava-recorded.
-- Identify the source from available metadata (see input formats above; Strava API device_name / activity fields). Document the rule used.
-- A source with no usable HR stream cannot win over one that has it (fallback to the next source).
-- Back-to-back non-overlapping sessions are NOT duplicates and are all kept.
-- Write every decision to `data/dedupe_log.csv` (kept id and source, dropped ids and sources, overlap %). No averaging or summing of two sources.
-- Unit tests: Polar + Garmin overlap -> Polar kept; Garmin + Strava overlap -> Garmin kept; single activity kept; adjacent sessions both kept; Polar without HR + Garmin with HR -> Garmin kept.
+## Pauses, gaps and HR coverage
+- Real pauses come from the device timer: FIT timer start/stop events, TCX laps. Time outside a running timer counts for nothing.
+- Inside a running timer each record's HR is carried forward to the next record if the gap is at most `CARRY_FORWARD_S[source]`; a longer gap, or a record without HR, is missing data.
+  - Garmin: 60 s (smart recording logs every 1-25 s while moving).
+  - Polar: 10 s (records every second, so a longer gap is real data loss and is flagged).
+- Fallback for files without timer information (GPX, FIT without timer events) and other sources: `MAX_GAP_S = 30`. Gaps over 30 s are pauses; shorter gaps are carried forward.
+- Per activity: `timer_min` (running timer), `hr_covered_min` (timer time with a usable HR value), `hr_coverage = hr_covered_min / timer_min`.
+- HR below band 1 or above band 7 is covered (it was measured) but adds no load.
+
+## Exclusion of poor HR coverage
+Decision: sessions with poor HR coverage are OUT of the analysis. No imputation, no scaling up.
+- `EXCLUDE_COVERAGE = 0.80` (config constant). A session with `hr_coverage < EXCLUDE_COVERAGE` is excluded (reason `low_coverage`; no HR at all: `no_hr`).
+- A day containing an excluded session is an **excluded day**: its load is MISSING (not 0), even if other sessions that day were good.
+- Excluded days are removed from the EWMA series: no update that day, the EWMA carries over unchanged to the next day, no ACWR value. They are not rest days.
+- Every excluded session goes to `data/excluded_sessions.csv`: date, source, timer_min, hr_covered_min, hr_coverage, reason (no GPS).
+
+## Deduplication (runs BEFORE daily load and exclusion)
+Context: the same session is sometimes recorded with Polar Team Pro (chest strap, the better signal) and a Garmin on the wrist. Both copies end up in the export, so they must not be summed.
+- Duplicate = time ranges overlap by more than 50% of the shorter one, or starts within 5 minutes. Title and sport type are ignored.
+- Ranking within a group: usable HR (has HR and coverage >= EXCLUDE_COVERAGE) first, then any HR, then source priority Polar > Garmin > Strava > unknown, then longer duration. So a poor-coverage Polar copy loses to a good Garmin copy.
+- Back-to-back non-overlapping sessions are not duplicates and are all kept (a long Garmin spanning two Polar sessions is dropped, both Polar sessions kept).
+- Every decision goes to `data/dedupe_log.csv` (kept id and source, dropped ids and sources, overlap %). No averaging or summing of two sources.
 
 ## Calculation
-- HRmax = 195 bpm (estimated). Make it a config constant.
-- Bands (% of HRmax -> bpm, left-closed), weight:
-  1. 25-45% (48.75-87.75): x1
-  2. 45-55% (87.75-107.25): x1
-  3. 55-65% (107.25-126.75): x1.2
-  4. 65-75% (126.75-146.25): x1.5
-  5. 75-85% (146.25-165.75): x2.2
-  6. 85-95% (165.75-185.25): x4.5
-  7. 95-105% (185.25-204.75): x9
-- HR below band 1 or above band 7 contributes 0.
-- Per activity: HR exertion = sum over bands of (minutes in band x weight). Time comes from the per-second HR stream (time + heartrate). Cap sample gaps (e.g. >10 s) so pauses are not counted.
-- Daily load = sum of the kept (deduplicated) activities of that local day (Europe/Budapest). Rest days = 0 (never missing).
-- EWMA: lambda = 2/(N+1); EWMA_t = lambda*load_t + (1-lambda)*EWMA_(t-1); acute N=7, chronic N=28.
-- ACWR = EWMA7 / EWMA28.
-- First ~28 days are a warm-up: show greyed out / flagged as unreliable.
-- Reference bands 0.8-1.3 and >=1.5 may be drawn as context, but the page must say they are not a validated injury predictor.
+- HRmax = 195 bpm (estimated, config constant).
+- Bands (% of HRmax, left-closed), weight: 25-45% x1, 45-55% x1, 55-65% x1.2, 65-75% x1.5, 75-85% x2.2, 85-95% x4.5, 95-105% x9.
+- Per activity: HR exertion = sum over bands of (minutes in band x weight), counted inside the timer only.
+- Daily load = sum of the kept sessions of that local day (Europe/Budapest). Days without sessions are rest days (load 0). Excluded days are missing (see above).
+- EWMA: lambda = 2/(N+1); EWMA_t = lambda*load_t + (1-lambda)*EWMA_(t-1), seeded at 0; acute N=7, chronic N=28. ACWR = EWMA7 / EWMA28.
+- First 28 days from START_DATE are a warm-up (flagged).
+- Reference bands 0.8-1.3 and >=1.5 may be drawn as context only.
 
-## Data flow
-Two roles for data:
-- Archive (one-time download): development and validation only. Raw files are private (see privacy rules); only files from START_DATE onwards are used.
-- Strava API: production. Both the history backfill and the daily updates.
+## Outputs (public repo, aggregates only)
+- `data/daily_load.csv`: date, band1..7 minutes, hr_exertion, ewma7, ewma28, acwr, warmup, excluded. Excluded days have empty values and `excluded=1`.
+- `data/dedupe_log.csv`, `data/excluded_sessions.csv`.
 
-1. Strava API app (own account; OAuth done by me in the browser). Refresh token, client id and secret live ONLY in GitHub Actions secrets. Never in chat or in the repo.
-2. Scheduled GitHub Action (daily cron, UTC, plus workflow_dispatch) runs a Python script: refresh token, fetch activities (`after` filter), skip activities without HR (check has_heartrate), deduplicate, fetch streams, compute band minutes and HR exertion.
-3. Backfill: the first manual run (workflow_dispatch) pulls everything since START_DATE; throttle to Strava's limits (400 requests / 15 min, 4,000 / day) and make the script resumable across runs. Daily runs continue from there with the same code path.
-4. Each daily run re-fetches and recomputes the last ~7 days (late Garmin/Polar syncs, delayed duplicates), then re-runs dedupe on that window. State is the existing `data/daily_load.csv`.
-5. Script updates `data/daily_load.csv` (date, minutes per band 1-7, hr_exertion, ewma7, ewma28, acwr) and `data/dedupe_log.csv` and commits them.
-6. Static page (HTML + JS, Plotly or Chart.js) on GitHub Pages loads the CSV and draws: daily load bars, EWMA7 and EWMA28 lines, ACWR line with warm-up greyed. Add a "Methods and limitations" section.
+## Version A page (`site/a/`)
+- Static HTML + JS (Plotly or Chart.js), deployed with a GitHub Pages workflow.
+- Only April 2025 and April 2026, two panels side by side, identical axes: daily load bars, EWMA7 and EWMA28 lines, ACWR line, reference bands 0.8-1.3 and 1.5 as context only.
+- Excluded days shown as clearly marked gaps (marker or shaded band with a label), never as zero bars.
+- Show the data cut-off date.
+- "Methods and limitations": HR bands and weights, EWMA formula, dedupe rule, exclusion rule and threshold, HRmax 195 estimated, excluded games probably bias ACWR low around those days, ACWR is descriptive and not a validated injury predictor.
+
+## Version B (Garmin Connect Personal API)
+- Step 1 only: `scripts/garmin_probe.py` reads the key/tokens from environment variables, never prints or logs secrets, fetches one recent activity and prints the response STRUCTURE: FIT or JSON, per-sample HR (time + hr) or only summary HR, how far back activities can be listed, whether "since a date" works. Base URL and endpoints configurable.
+- The daily fetcher and workflow are built only after the probe result is reported.
 
 ## Privacy rules
-- Raw activity files and Strava streams contain GPS. Never put them in a public repo (git history keeps them). Raw files stay in a private repo or the local/Claude Code session only.
-- Public repo gets aggregates only (daily_load.csv, dedupe_log.csv without GPS).
-- Do not display other people's Strava data (Strava API policy).
+- Raw activity files contain GPS. Never put them in the public repo (git history keeps them). Raw files stay local or in the Claude Code session only.
+- Public repo gets aggregates only.
+- Secrets (Garmin keys/tokens) live only in GitHub Actions secrets. Never in chat or in the repo.
 
 ## Development plan
-1. Calculation module with unit tests (synthetic data first; hand-checked example). (Claude Code has built the first step.)
-2. Archive summary script (file types, HR presence, creator/manufacturer values), then the file parsers (FIT, GPX HR extension, gz).
-3. Deduplication module with the tests above.
-4. Validate on the Strava bulk archive (Settings > My Account > Download or delete your account > Request your archive; plus activities.csv), files from START_DATE only. Check whether Polar-synced activities have original files; if not, use the API streams for them.
-5. Strava API fetch script with throttling and resumable backfill, run live only inside the GitHub Action (the Claude Code web sandbox may not reach Strava; test with archive or sample data there).
-6. Workflow YAML, then the static page and methods text.
+1. Calculation module with unit tests. Done.
+2. Parsers (FIT, TCX, GPX, gz) and archive summary. Done.
+3. Deduplication module. Done.
+4. Timer-based pauses, coverage, exclusion, `scripts/build_from_archive.py`. Done (Phase 1); validated in `docs/validation.md`.
+5. Version A page and Pages workflow (Phase 2).
+6. Version B probe script (Phase 3), then fetcher and workflow after the probe result.
 
 ## Known limitations to state on the page
 - Wrist optical HR is noisier at high intensity than a chest strap; when both exist, the Polar chest-strap signal is used.
 - HRmax is estimated, so band edges are approximate.
+- Excluded sessions (mostly games with chest-strap dropouts) are missing, not zero, so ACWR around those days is probably biased low.
 - ACWR is a descriptive monitoring tool, with a debated link to injury (mathematical coupling criticism, Impellizzeri et al.). EWMA reduces some issues but does not remove them.

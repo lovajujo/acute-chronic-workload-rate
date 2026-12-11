@@ -16,12 +16,25 @@ BANDS = (
     (95, 105, 9.0),
 )
 
-# Stream intervals longer than this (seconds) are treated as pauses and dropped.
-# 30 s, not 10 s: Garmin "smart recording" logs every 1-25 s while moving, so a
-# 10 s cut dropped ~6% of a real football session. Validated on archive FIT
-# files (docs/validation.md): 30 s matches the device timer time; real pauses
-# there were 52-158 s.
+# --- Gaps, pauses and HR coverage -------------------------------------------
+# Real pauses come from the device timer where the file has it (FIT timer
+# start/stop events, TCX laps): time outside a running timer is not counted.
+# Inside a running timer, the HR of a sample is carried forward to the next
+# sample if the gap is at most CARRY_FORWARD_S[source]; a longer gap (or a
+# sample without HR) is missing data. Garmin "smart recording" logs every
+# 1-25 s while moving, hence 60 s. Polar records every second, so a gap over
+# 10 s there is real data loss and is flagged.
+CARRY_FORWARD_S = {"garmin": 60, "polar": 10}
+
+# Fallback for files without timer information (GPX, FIT without timer events)
+# and for sources not listed above: gaps longer than this are pauses (outside
+# the timer); shorter gaps are carried forward.
 MAX_GAP_S = 30
+
+# A session whose HR covers less than this share of its timer time is excluded.
+# A day containing an excluded session is an excluded day: load missing (not 0),
+# no EWMA update that day, no ACWR shown. No imputation, no scaling up.
+EXCLUDE_COVERAGE = 0.80
 
 TIMEZONE = "Europe/Budapest"
 
@@ -41,7 +54,7 @@ DEDUPE_START_TOL_S = 300
 # Higher wins. "unknown" can still be kept, but loses to any known source.
 SOURCE_PRIORITY = {"polar": 3, "garmin": 2, "strava": 1, "unknown": 0}
 
-# --- Strava API (step 5) ---
+# --- Strava API (DEPRECATED: needs a paid subscription; kept, not used) ---
 # Each run re-fetches and recomputes this many most recent days (late syncs,
 # late duplicates). Backfill runs in chunks of CHUNK_DAYS; each finished chunk
 # is saved, so a run stopped by the rate limit resumes where it ended.
@@ -58,3 +71,4 @@ MAX_TOTAL_SLEEP_S = 4 * 3600
 
 DAILY_CSV = "data/daily_load.csv"
 DEDUPE_LOG = "data/dedupe_log.csv"
+EXCLUDED_CSV = "data/excluded_sessions.csv"

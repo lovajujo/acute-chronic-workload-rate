@@ -1,4 +1,8 @@
-"""Minimal Strava API client: token refresh, activity list, detail, HR streams.
+"""DEPRECATED / optional: the Strava API now needs a paid subscription, so the
+project no longer uses it (see SPEC.md). Kept with its tests; not wired into
+any workflow.
+
+Minimal Strava API client: token refresh, activity list, detail, HR streams.
 
 Standard library only. Only the `time` and `heartrate` streams are requested;
 position (latlng) is never requested or stored.

@@ -16,7 +16,8 @@ def test_fit_messages_to_activity():
     assert a.source == "garmin" and a.sport == "training"
     assert a.start == T0 and a.duration_s == 120
     assert a.has_hr and len(a.heartrate) == 61
-    assert a.band_minutes()[4] == pytest.approx(1.0)   # 60 s at 150 bpm -> band 5
+    # 61 s at 150 bpm -> band 5: the HR at 60 s carries forward to the next record (61 s)
+    assert a.band_minutes()[4] == pytest.approx(61 / 60)
     assert a.to_activity().id == "123"
 
 

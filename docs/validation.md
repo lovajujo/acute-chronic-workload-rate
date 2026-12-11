@@ -3,7 +3,89 @@
 Only aggregates are recorded here. Raw files (they contain GPS) stay out of the
 repo; they were processed in a private session only.
 
-Reproduce: `python scripts/archive_summary.py <folder or files>`
+Reproduce: `python scripts/build_from_archive.py <archive folder>` (outputs in `data/`) and `python scripts/archive_summary.py <folder or files>`.
+
+## Round 3 (2026-12-11): full Drive folder, timer-based pauses, exclusion
+
+The earlier 72-file batch was incomplete. The whole Drive folder was
+re-scanned: 1,228 files, of which **561 were read** (every file with a
+Strava id >= 13,000,000,000; lower ids were checked to be before 2025).
+559 are on/after START_DATE (2025-01-01, local day), 2 are earlier
+(calibration files from 2024). No file was unreadable. Raw files stayed in the
+session scratch folder; only the aggregates below are in the repo.
+
+### Archive summary
+
+| File type | Source (from file) | Timer from | Files |
+|---|---|---|---|
+| FIT | Garmin (`file_id.manufacturer = garmin`) | timer start/stop events | 495 |
+| TCX | Polar (`Creator/Name`: 56 "Polar Pro" = Team Pro, 4 Polar Flow app, 2 Polar BEAT) | laps | 62 |
+| FIT | Polar (`polar_electro`) | timer start/stop events | 2 |
+
+No GPX and no `activities.csv` in this folder. Every FIT file had timer
+events and every TCX file had laps, so the 30 s fallback was not needed for
+any in-scope file. All Polar files record every second; no Polar file had a
+gap over 10 s inside its timer.
+
+### Counted minutes vs device timer (all 559 in-scope files)
+
+"Device timer" = FIT `session.total_timer_time` or the sum of TCX lap
+`TotalTimeSeconds`.
+
+| Method | Median difference | Within 0.5 min | Within 2% |
+|---|---|---|---|
+| New timer (events / laps) | 0.00 min | 559 / 559 | 559 / 559 |
+| New HR-covered minutes | 0.00 min | 450 / 559 | 528 / 559 |
+| Old rule (HR samples, gaps > 30 s dropped) | -0.66 min | 246 / 559 | 375 / 559 |
+
+- The old 30 s rule undercounted 179 of 495 Garmin sessions by more than 2%
+  (smart-recording gaps of 31-60 s). The new rule fixes that: Garmin gaps up
+  to 60 s inside a running timer are carried forward.
+- Garmin gaps over 60 s inside a running timer: 110 gaps in 76 sessions.
+  They count as missing data and lower coverage.
+- Coverage (HR-covered / timer): Garmin 467 sessions >= 0.98, 19 between
+  0.80 and 0.98, 9 below 0.80. Polar 60 >= 0.98, 2 between 0.80 and 0.98,
+  2 below 0.80. For the 548 sessions at or above 0.80, the median of
+  covered minutes / device timer is 1.000.
+
+### Deduplication
+
+29 duplicates dropped, all Garmin copies of a Polar session (overlap
+93-100%); every Polar copy had good coverage, so Polar was kept each time.
+No case in this data needed the new "good copy beats poor copy" rule; it is
+covered by unit tests.
+
+### Exclusion (EXCLUDE_COVERAGE = 0.80)
+
+11 kept sessions are excluded (`data/excluded_sessions.csv`), giving 11
+excluded days. 10 are long sessions (100-141 min, mostly weekend games)
+with chest-strap dropouts; one is a 2025 Polar BEAT session with no HR at all.
+
+| Date | Source | Timer min | HR min | Coverage |
+|---|---|---|---|---|
+| 2025-01-19 | polar | 27.6 | 0.0 | 0.000 (no HR) |
+| 2025-03-22 | garmin | 131.4 | 32.0 | 0.244 |
+| 2025-04-05 | garmin | 109.5 | 82.4 | 0.752 |
+| 2025-04-13 | garmin | 104.8 | 13.9 | 0.132 |
+| 2025-09-21 | garmin | 141.4 | 82.7 | 0.584 |
+| 2026-05-01 | polar | 103.3 | 73.7 | 0.714 |
+| 2026-10-11 | garmin | 107.4 | 79.1 | 0.737 |
+| 2026-10-24 | garmin | 103.4 | 74.3 | 0.719 |
+| 2026-11-01 | garmin | 113.5 | 15.4 | 0.136 |
+| 2026-11-07 | garmin | 116.0 | 48.9 | 0.421 |
+| 2026-11-14 | garmin | 109.3 | 54.7 | 0.500 |
+
+### Pipeline result (`scripts/build_from_archive.py`)
+
+- 530 kept sessions (466 Garmin, 64 Polar), 707 days from 2025-01-01 to
+  2026-12-08 (last activity, the data cut-off), 11 excluded days.
+- Excluded days: Jan-Mar 2025: 2; April 2025: 2; April 2026: 0.
+- Files per month: January 2025 has 2, February 2025 has none, March 2025
+  has 10. With so little data before March, EWMA28 is low in early April
+  2025 and ACWR there reaches about 2.0. Whether February was real rest or a
+  missing upload is open.
+
+Rounds 1 and 2 below used the older 30 s gap rule and are kept for history.
 
 ## Round 2 (2026-12-11): 72 FIT files from Drive + 5 earlier files
 

@@ -1,4 +1,8 @@
-"""Run the Strava -> daily_load.csv update. Meant for GitHub Actions.
+"""DEPRECATED / optional: the Strava API now needs a paid subscription, so the
+project no longer uses it (see SPEC.md). Kept with its tests; not wired into
+any workflow.
+
+Run the Strava -> daily_load.csv update. Meant for GitHub Actions.
 
 Needs env vars (GitHub Actions secrets): STRAVA_CLIENT_ID,
 STRAVA_CLIENT_SECRET, STRAVA_REFRESH_TOKEN. Never prints them.

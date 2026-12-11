@@ -1,3 +1,5 @@
+> **Deprecated / optional.** The Strava API now needs a paid subscription, so the project no longer uses it (see SPEC.md). This guide is kept for reference only; nothing runs it.
+
 # Strava API setup (one-time, done by the athlete)
 
 Do all of this in your own browser/terminal. Never paste the secret, the
