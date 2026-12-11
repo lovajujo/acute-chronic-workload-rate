@@ -118,7 +118,19 @@ def daily_series(
         acc = per_day.setdefault(d, [0.0] * N_BANDS)
         for i, m in enumerate(mins):
             acc[i] += m
+    return series_from_daily(per_day, start=start, end=end, acute_n=acute_n,
+                             chronic_n=chronic_n, warmup_days=warmup_days)
 
+
+def series_from_daily(
+    per_day: dict[date, Sequence[float]],
+    start: date | None = None,
+    end: date | None = None,
+    acute_n: int = config.ACUTE_N,
+    chronic_n: int = config.CHRONIC_N,
+    warmup_days: int = config.WARMUP_DAYS,
+) -> list[DailyRow]:
+    """Gap-free daily table from band minutes per local day (missing days = rest)."""
     if not per_day and (start is None or end is None):
         return []
     first = start or min(per_day)
@@ -129,8 +141,10 @@ def daily_series(
     rows: list[DailyRow] = []
     d = first
     while d <= last:
-        mins = per_day.get(d, [0.0] * N_BANDS)
-        rows.append(DailyRow(date=d, band_minutes=list(mins), hr_exertion=hr_exertion(mins)))
+        mins = list(per_day.get(d, [0.0] * N_BANDS))
+        if len(mins) != N_BANDS:
+            raise ValueError(f"expected {N_BANDS} band values")
+        rows.append(DailyRow(date=d, band_minutes=mins, hr_exertion=hr_exertion(mins)))
         d += timedelta(days=1)
 
     loads = [r.hr_exertion for r in rows]

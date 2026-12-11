@@ -40,3 +40,21 @@ DEDUPE_START_TOL_S = 300
 
 # Higher wins. "unknown" can still be kept, but loses to any known source.
 SOURCE_PRIORITY = {"polar": 3, "garmin": 2, "strava": 1, "unknown": 0}
+
+# --- Strava API (step 5) ---
+# Each run re-fetches and recomputes this many most recent days (late syncs,
+# late duplicates). Backfill runs in chunks of CHUNK_DAYS; each finished chunk
+# is saved, so a run stopped by the rate limit resumes where it ended.
+REFRESH_DAYS = 7
+CHUNK_DAYS = 31
+# Activities this close to a chunk edge are fetched too, so duplicates that
+# straddle local midnight are still seen together.
+FETCH_PAD_HOURS = 6
+# Stay this many requests below Strava's limits. When the 15-minute window is
+# full, wait for the next window (at most MAX_TOTAL_SLEEP_S per run); when the
+# daily limit is reached, stop and let the next run resume.
+RATE_MARGIN = 5
+MAX_TOTAL_SLEEP_S = 4 * 3600
+
+DAILY_CSV = "data/daily_load.csv"
+DEDUPE_LOG = "data/dedupe_log.csv"
