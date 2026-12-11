@@ -69,9 +69,14 @@ The rest fall in two groups with different causes:
    | 2026-10-24 | 103.4 | 100.5 | 72% |
    | 2026-10-11 | 107.4 | 88.7 | 74% |
 
-   Those minutes are not measured, so they add 0 load and the day is
-   under-counted. If Polar Team Pro also recorded these sessions, dedupe
-   would pick the Polar copy; no such Polar file was in this sample.
+   Cause (confirmed by the athlete): these were games recorded on the Garmin
+   with a paired Polar H10 chest strap, and the strap was probably not wet
+   enough to keep contact. There is no separate Polar recording, so dedupe
+   cannot help. The dropouts are spread across the whole game, not only the
+   start (HR coverage per 10-min block on 2026-11-01: 35, 13, 16, 18, 9, 42,
+   6, 2, 0, 5, 6, 4 %). The wrist sensor does not fill in while a strap is
+   paired. Those minutes are unmeasured, so as computed now they add 0 load
+   and game days are under-counted. Handling still to be decided.
 
 ### Pipeline result
 
