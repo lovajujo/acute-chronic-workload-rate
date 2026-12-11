@@ -22,3 +22,12 @@ TIMEZONE = "Europe/Budapest"
 ACUTE_N = 7
 CHRONIC_N = 28
 WARMUP_DAYS = CHRONIC_N
+
+# Deduplication: two activities are the same session if their time ranges
+# overlap by more than this fraction of the shorter one, OR their start
+# times are within DEDUPE_START_TOL_S of each other.
+DEDUPE_MIN_OVERLAP = 0.5
+DEDUPE_START_TOL_S = 300
+
+# Higher wins. "unknown" can still be kept, but loses to any known source.
+SOURCE_PRIORITY = {"polar": 3, "garmin": 2, "strava": 1, "unknown": 0}
