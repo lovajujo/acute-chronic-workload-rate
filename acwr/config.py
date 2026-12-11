@@ -15,7 +15,11 @@ BANDS = (
 )
 
 # Stream intervals longer than this (seconds) are treated as pauses and dropped.
-MAX_GAP_S = 10
+# 30 s, not 10 s: Garmin "smart recording" logs every 1-25 s while moving, so a
+# 10 s cut dropped ~6% of a real football session. Validated on archive FIT
+# files (docs/validation.md): 30 s matches the device timer time; real pauses
+# there were 52-158 s.
+MAX_GAP_S = 30
 
 TIMEZONE = "Europe/Budapest"
 

@@ -6,7 +6,8 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "fitdecode"]
+archive = ["fitdecode"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
