@@ -1,5 +1,4 @@
 date,source,timer_min,hr_covered_min,hr_coverage,reason
-2025-01-19,polar,27.6,0.0,0.000,no_hr
 2025-03-22,garmin,131.4,32.0,0.244,low_coverage
 2025-04-05,garmin,109.5,82.4,0.752,low_coverage
 2025-04-13,garmin,104.8,13.9,0.132,low_coverage
